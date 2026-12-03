@@ -13,29 +13,27 @@
 </p>
 
 ## :memo: About Project
-Work Timer calculates how much time you left to in your workday. Check it out at: https://quanto-falta.vercel.app/
+Work Timer calculates how much time you have left in your workday. Check it out at: https://quanto-falta.vercel.app/
 
 ## :wrench: Local setup
 
+```bash
+bun install
+bunx vercel link        # links the folder to the Vercel project (creates .vercel/)
+bunx vercel env pull    # downloads env vars into .env.local
+bun dev
+```
+
+Other scripts: `bun run build`, `bun run lint` and `bun run check` (Biome with auto-fix).
+
 ### Vercel Toolbar — `No project info found`
 
-If you see the message `[vercel-toolbar] No project info found. Make sure you run vc link in your project directory.` when running `bun dev`, it means the local directory is not linked to the Vercel project in the format the toolbar expects.
+If `bun dev` prints `[vercel-toolbar] No project info found. Make sure you run vc link in your project directory.`, the folder is not linked to the Vercel project. Run `bunx vercel link` again.
 
-Run:
+Since `@vercel/toolbar` 0.2.7 the toolbar reads `.vercel/repo.json` (the format written by `vercel link`), so the old workaround of creating `.vercel/project.json` by hand is no longer needed.
 
-```bash
-bunx vercel link --project quanto-falta --yes
-```
+### Sentry source maps
 
-This creates `.vercel/project.json` with the `projectId` and `orgId` the toolbar needs.
+If `.env.sentry-build-plugin` (with a `SENTRY_AUTH_TOKEN`) is present, `bun run build` creates a release in Sentry and uploads source maps, even locally. Remove or rename the file if you don't want local builds to talk to Sentry.
 
-Note: `bunx vercel link` (without `--project`) may create only `.vercel/repo.json` (the newer multi-project format), which the current version of `@vercel/toolbar` does not recognize. If that happens, either re-run with `--project quanto-falta --yes` or create `.vercel/project.json` manually using the IDs from `.vercel/repo.json`:
-
-```json
-{
-  "projectId": "<id from repo.json>",
-  "orgId": "<orgId from repo.json>"
-}
-```
-
-The `.vercel/` folder is gitignored and should not be committed.
+The `.vercel/` folder and the `.env*.local` and `.env.sentry-build-plugin` files are gitignored and should not be committed.
