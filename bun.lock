@@ -8,7 +8,6 @@
         "@flags-sdk/vercel": "^1.6.0",
         "@hookform/resolvers": "^7.0.6",
         "@sentry/nextjs": "^11.12.0",
-        "@sentry/toolbar": "^1.0.0-beta.23",
         "@vercel/analytics": "^2.0.1",
         "@vercel/speed-insights": "^2.1.0",
         "@vercel/toolbar": "^0.2.7",
@@ -287,8 +286,6 @@
     "@sentry/server-runtime-injection": ["@sentry/server-runtime-injection@11.12.0", "", { "dependencies": { "@sentry/core": "11.12.0", "@sentry/server-utils": "11.12.0" } }, "sha512-fAZjCFyEfhvyfEdbav0/X13Yqbom5Ka1+hG0Nyl6bd7GxkQIWd68unSIw/Rvzfj/DSO8A1JidezST3D6omALkw=="],
 
     "@sentry/server-utils": ["@sentry/server-utils@11.12.0", "", { "dependencies": { "@opentelemetry/api": "^1.9.1", "@sentry/conventions": "^0.32.0", "@sentry/core": "11.12.0" } }, "sha512-gAP5FLhXSiMs9vsU7guc54QNY1OzUJmhqyXMjhiP4SYlhQltoKtipcyo8pFWVsmylIzIkA8e2eGR6e0YA6YF3A=="],
-
-    "@sentry/toolbar": ["@sentry/toolbar@1.0.0-beta.23", "", { "peerDependencies": { "react": ">=18" } }, "sha512-QQFambHn+uiysIVDkzES/t5Wi5HshtfHK5PA30XSFp4IecB0WlsTP7hRusu8geLriT7vhw9szR54T0BmH8FqeA=="],
 
     "@sentry/vercel-edge": ["@sentry/vercel-edge@11.12.0", "", { "dependencies": { "@opentelemetry/api": "^1.9.1", "@sentry/core": "11.12.0", "@sentry/server-utils": "11.12.0" } }, "sha512-+s+XyGtncoeQQd0f1hjdXbjIORcAt5IdhmcV1mz0vwBlyilfq3bB40bCg1j91g2L4xTlVmTm01X2ofGeKkZuew=="],
 
