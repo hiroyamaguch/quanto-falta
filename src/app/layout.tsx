@@ -17,7 +17,6 @@ const nunito = Nunito({
 export const metadata: Metadata = {
   title: 'Work Timer',
   description: 'A simple countdown to track how much time you have left at work',
-  icons: { apple: '/apple-touch-icon.png' },
   openGraph: {
     title: 'Work Timer',
     description: 'A simple countdown to track how much time you have left at work',
