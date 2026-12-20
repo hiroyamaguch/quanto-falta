@@ -32,6 +32,12 @@ If `bun dev` prints `[vercel-toolbar] No project info found. Make sure you run v
 
 Since `@vercel/toolbar` 0.2.7 the toolbar reads `.vercel/repo.json` (the format written by `vercel link`), so the old workaround of creating `.vercel/project.json` by hand is no longer needed.
 
+### Bun runtime on Vercel
+
+On Vercel the functions run on the Bun runtime, enabled by `bunVersion` in `vercel.json`. The build (`next build`) still runs on Node.
+
+Under Bun, `@sentry/nextjs` loads `@sentry/bun`, so that package must stay installed and on the same version as `@sentry/nextjs`. Without it the build fails with `Cannot find module '@sentry/bun'`.
+
 ### Sentry source maps
 
 If `.env.sentry-build-plugin` (with a `SENTRY_AUTH_TOKEN`) is present, `bun run build` creates a release in Sentry and uploads source maps, even locally. Remove or rename the file if you don't want local builds to talk to Sentry.
