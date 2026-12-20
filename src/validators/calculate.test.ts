@@ -24,6 +24,17 @@ describe('calcValidator', () => {
     expect(errors).toEqual([])
   })
 
+  test('accepts a night shift across midnight', async () => {
+    const errors = await validate({
+      'work-day-time': 480,
+      periods: [
+        { checkIn: '22:00', checkOut: '02:00' },
+        { checkIn: '03:00', checkOut: '07:00' }
+      ]
+    })
+    expect(errors).toEqual([])
+  })
+
   test('requires a positive workday', async () => {
     const errors = await validate({
       'work-day-time': 0,

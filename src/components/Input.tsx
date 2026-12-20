@@ -4,24 +4,36 @@ import { twMerge } from 'tailwind-merge'
 
 interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   label: string
+  hint?: string
   className?: HTMLAttributes<HTMLDivElement>['className']
   error?: FieldError | undefined
   icon?: ElementType
 }
 
-export const Input: FC<InputProps> = ({ label, className, icon: Icon, error, id, ...rest }) => {
+export const Input: FC<InputProps> = ({
+  label,
+  hint,
+  className,
+  icon: Icon,
+  error,
+  id,
+  ...rest
+}) => {
   const generatedId = useId()
   const inputId = id ?? generatedId
   const errorId = `${inputId}-error`
 
   return (
     <div className={twMerge('flex flex-col gap-1.5', className)}>
-      <label
-        htmlFor={inputId}
-        className="text-xs font-semibold uppercase tracking-widest text-muted"
-      >
-        {label}
-      </label>
+      <div className="flex items-baseline justify-between gap-2">
+        <label
+          htmlFor={inputId}
+          className="text-xs font-semibold uppercase tracking-widest text-muted"
+        >
+          {label}
+        </label>
+        {hint && <span className="text-xs text-muted tabular-nums">{hint}</span>}
+      </div>
 
       <div className="input-wrapper flex items-center gap-2 px-3 h-10 rounded-lg">
         {Icon && <Icon size={14} className="text-muted shrink-0" aria-hidden="true" />}

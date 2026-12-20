@@ -1,9 +1,5 @@
 import * as yup from 'yup'
-
-const timeToMinutes = (value: string): number => {
-  const [h, m] = value.split(':').map(Number)
-  return h * 60 + m
-}
+import { forwardMinutes, timeToMinutes } from '@/utils/parseHours'
 
 export const calcValidator = yup.object().shape({
   'work-day-time': yup
@@ -23,7 +19,8 @@ export const calcValidator = yup.object().shape({
             if (!value) return true
             const { checkIn } = this.parent as { checkIn?: string }
             if (!checkIn) return true
-            return timeToMinutes(value) > timeToMinutes(checkIn)
+            // Crossing midnight is allowed (22:00 → 06:00), see forwardMinutes.
+            return forwardMinutes(timeToMinutes(checkIn), timeToMinutes(value)) > 0
           })
       })
     )
@@ -47,7 +44,7 @@ export const calcValidator = yup.object().shape({
         const prev = periods[i - 1]
         const curr = periods[i]
         if (!prev.checkOut || !curr.checkIn) continue
-        if (timeToMinutes(curr.checkIn) < timeToMinutes(prev.checkOut)) {
+        if (forwardMinutes(timeToMinutes(prev.checkOut), timeToMinutes(curr.checkIn)) < 0) {
           return this.createError({
             path: `${this.path}.${i}.checkIn`,
             message: 'Must be after previous check-out'
@@ -57,10 +54,5 @@ export const calcValidator = yup.object().shape({
       return true
     })
 })
-
-export type PeriodType = {
-  checkIn: string
-  checkOut?: string | null
-}
 
 export type CalcInputsTypes = yup.InferType<typeof calcValidator>

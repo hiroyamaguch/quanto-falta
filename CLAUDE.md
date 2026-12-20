@@ -18,7 +18,6 @@ Work Timer ("quanto falta"): a Next.js App Router app that calculates how much t
 - Functions run on the Bun runtime, set by `bunVersion` in `vercel.json`. The build itself (`next build`) runs on Node.
 - `@sentry/nextjs` loads `@sentry/bun` when running under Bun. Keep `@sentry/bun` installed and on the same version as `@sentry/nextjs`; without it the build fails with `Cannot find module '@sentry/bun'`.
 - To test a change on Vercel, use a preview deploy (`vercel deploy`), not `--prod`.
-- Feature flags use the Flags SDK with the Vercel adapter (`src/flags.ts`).
 
 ## Commits
 

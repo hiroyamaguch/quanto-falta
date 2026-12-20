@@ -14,7 +14,7 @@ import {
   LuTrash2,
   LuZap
 } from 'react-icons/lu'
-import { calcMinutesLeft } from '@/utils/parseHours'
+import { calcMinutesLeft, formatDuration, isWorkingNow } from '@/utils/parseHours'
 import { type CalcInputsTypes, calcValidator } from '@/validators/calculate'
 import { Button } from './Button'
 import { Input } from './Input'
@@ -24,6 +24,8 @@ const VALUES_WDT_KEY = 'workday-time'
 const REALTIME_KEY = 'realtime-mode'
 
 const DEFAULT_WORK_DAY_TIME = 480
+const APP_TITLE = 'Work Timer'
+const MINUTE_MS = 60_000
 
 const RADIUS = 52
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS
@@ -52,18 +54,13 @@ const readStoredPeriods = (): Periods | null => {
   return null
 }
 
-interface MainFormProps {
-  realtimeEnabled: boolean
-}
-
-export const MainForm: FC<MainFormProps> = ({ realtimeEnabled }) => {
+export const MainForm: FC = () => {
   const [minutesLeft, setMinutesLeft] = useState<number>(DEFAULT_WORK_DAY_TIME)
   const [workDayTime, setWorkDayTime] = useState<number>(DEFAULT_WORK_DAY_TIME)
   const [now, setNow] = useState<Date | null>(null)
   const [realtimeMode, setRealtimeMode] = useState<boolean>(false)
   const [lastCalculatedAt, setLastCalculatedAt] = useState<Date | null>(null)
   const [submittedPeriods, setSubmittedPeriods] = useState<Periods>(DEFAULT_PERIODS)
-  const [notificationFired, setNotificationFired] = useState<boolean>(false)
   const [copied, setCopied] = useState<boolean>(false)
 
   const {
@@ -102,14 +99,12 @@ export const MainForm: FC<MainFormProps> = ({ realtimeEnabled }) => {
     setSubmittedPeriods(periods)
     setLastCalculatedAt(new Date())
     setNow(new Date())
-    setNotificationFired(false)
   }, [])
 
   const handleReset = useCallback(() => {
     setMinutesLeft(workDayTime)
     setSubmittedPeriods(DEFAULT_PERIODS)
     setLastCalculatedAt(null)
-    setNotificationFired(false)
     setNow(new Date())
     localStorage.removeItem(VALUES_LS_KEY)
     reset({
@@ -131,14 +126,13 @@ export const MainForm: FC<MainFormProps> = ({ realtimeEnabled }) => {
     }
   }, [])
 
-  const fireWorkDoneNotification = useCallback((): boolean => {
-    if (!('Notification' in window)) return false
-    if (Notification.permission !== 'granted') return false
-    new Notification('Work Timer', {
+  const fireWorkDoneNotification = useCallback(() => {
+    if (!('Notification' in window)) return
+    if (Notification.permission !== 'granted') return
+    new Notification(APP_TITLE, {
       body: 'Work goal reached! Good work!',
       icon: '/android-chrome-192x192.png'
     })
-    return true
   }, [])
 
   const onSubmit: SubmitHandler<CalcInputsTypes> = (data) => {
@@ -179,7 +173,8 @@ export const MainForm: FC<MainFormProps> = ({ realtimeEnabled }) => {
     setWorkDayTime(storedWorkDayTime)
     setValue('work-day-time', storedWorkDayTime)
 
-    setRealtimeMode(realtimeEnabled && localStorage.getItem(REALTIME_KEY) === 'true')
+    // Real-time is on unless the person turned it off.
+    setRealtimeMode(localStorage.getItem(REALTIME_KEY) !== 'false')
 
     const storedPeriods = readStoredPeriods()
     if (storedPeriods) {
@@ -189,21 +184,33 @@ export const MainForm: FC<MainFormProps> = ({ realtimeEnabled }) => {
       setMinutesLeft(storedWorkDayTime)
       setNow(new Date())
     }
-  }, [setValue, applyCalculation, realtimeEnabled])
+  }, [setValue, applyCalculation])
 
-  // Fire browser notification when work goal is reached
+  // Notify when the workday ends. Scheduled for the exact minute, so it fires even
+  // with real-time mode off. Only while the last period is open (still working).
   useEffect(() => {
-    if (minutesLeft <= 0 && !notificationFired && lastCalculatedAt !== null) {
-      const wasFired = fireWorkDoneNotification()
-      if (wasFired) {
-        setNotificationFired(true)
-      }
-    }
-  }, [minutesLeft, notificationFired, lastCalculatedAt, fireWorkDoneNotification])
+    if (!lastCalculatedAt || !isWorkingNow(submittedPeriods)) return
 
-  // Real-time mode: update minutes left every minute (only when feature flag is enabled)
+    const remaining = calcMinutesLeft(submittedPeriods, workDayTime)
+    if (remaining <= 0) return
+
+    const current = new Date()
+    const msIntoMinute = current.getSeconds() * 1000 + current.getMilliseconds()
+    const timeout = setTimeout(
+      () => {
+        setMinutesLeft(calcMinutesLeft(submittedPeriods, workDayTime))
+        setNow(new Date())
+        fireWorkDoneNotification()
+      },
+      remaining * MINUTE_MS - msIntoMinute
+    )
+
+    return () => clearTimeout(timeout)
+  }, [lastCalculatedAt, submittedPeriods, workDayTime, fireWorkDoneNotification])
+
+  // Real-time mode: update minutes left at the start of every minute.
   useEffect(() => {
-    if (!realtimeEnabled || !realtimeMode || !lastCalculatedAt) return
+    if (!realtimeMode || !lastCalculatedAt) return
 
     const updateMinutes = () => {
       setMinutesLeft(calcMinutesLeft(submittedPeriods, workDayTime))
@@ -211,10 +218,38 @@ export const MainForm: FC<MainFormProps> = ({ realtimeEnabled }) => {
     }
 
     updateMinutes()
-    const interval = setInterval(updateMinutes, 60000)
+    let interval: ReturnType<typeof setInterval> | undefined
+    const timeout = setTimeout(
+      () => {
+        updateMinutes()
+        interval = setInterval(updateMinutes, MINUTE_MS)
+      },
+      MINUTE_MS - (Date.now() % MINUTE_MS)
+    )
 
-    return () => clearInterval(interval)
-  }, [realtimeMode, lastCalculatedAt, submittedPeriods, workDayTime, realtimeEnabled])
+    return () => {
+      clearTimeout(timeout)
+      clearInterval(interval)
+    }
+  }, [realtimeMode, lastCalculatedAt, submittedPeriods, workDayTime])
+
+  // Show the time left in the browser tab.
+  useEffect(() => {
+    if (!lastCalculatedAt) {
+      document.title = APP_TITLE
+    } else if (minutesLeft <= 0) {
+      document.title = `Done · ${APP_TITLE}`
+    } else {
+      document.title = `${formatDuration(minutesLeft)} left · ${APP_TITLE}`
+    }
+  }, [minutesLeft, lastCalculatedAt])
+
+  useEffect(
+    () => () => {
+      document.title = APP_TITLE
+    },
+    []
+  )
 
   const strokeDashoffset = CIRCUMFERENCE - (percentage / 100) * CIRCUMFERENCE
   const ringColor = isDone ? 'var(--color-success)' : 'var(--color-brand)'
@@ -234,9 +269,9 @@ export const MainForm: FC<MainFormProps> = ({ realtimeEnabled }) => {
         aria-label={
           isDone
             ? isOvertime
-              ? `Work done. ${Math.abs(minutesLeft)} minutes of overtime.`
+              ? `Work done. ${formatDuration(minutesLeft)} of overtime.`
               : 'Work done. Good work!'
-            : `${percentage}% done. ${minutesLeft} minutes left of ${workDayTime} minute goal.${estimatedEnd ? ` Estimated end: ${estimatedEnd}.` : ''}`
+            : `${percentage}% done. ${formatDuration(minutesLeft)} left of ${formatDuration(workDayTime)} goal.${estimatedEnd ? ` Estimated end: ${estimatedEnd}.` : ''}`
         }
         className="w-full rounded-xl p-6 flex flex-col sm:flex-row items-center gap-6 bg-surface border border-border"
       >
@@ -283,7 +318,9 @@ export const MainForm: FC<MainFormProps> = ({ realtimeEnabled }) => {
               </span>
               <span className="text-4xl font-bold text-success">Good work! 🎉</span>
               {isOvertime && (
-                <span className="text-sm text-muted">+{Math.abs(minutesLeft)} min of overtime</span>
+                <span className="text-sm text-muted">
+                  +{formatDuration(minutesLeft)} of overtime
+                </span>
               )}
             </div>
           ) : (
@@ -292,9 +329,9 @@ export const MainForm: FC<MainFormProps> = ({ realtimeEnabled }) => {
                 Time Left
               </span>
               <span className="text-4xl font-bold tabular-nums text-foreground">
-                {minutesLeft} <span className="text-xl font-medium text-muted">min</span>
+                {formatDuration(minutesLeft)}
               </span>
-              <span className="text-sm text-muted">of {workDayTime} min goal</span>
+              <span className="text-sm text-muted">of {formatDuration(workDayTime)} goal</span>
             </div>
           )}
 
@@ -320,6 +357,7 @@ export const MainForm: FC<MainFormProps> = ({ realtimeEnabled }) => {
           {/* Workday time - full width */}
           <Input
             label="Workday duration (min)"
+            hint={workDayTime > 0 ? `= ${formatDuration(workDayTime)}` : undefined}
             type="number"
             placeholder="480"
             required
@@ -404,18 +442,16 @@ export const MainForm: FC<MainFormProps> = ({ realtimeEnabled }) => {
             {copied ? 'Copied!' : 'Copy for Excel'}
           </Button>
 
-          {realtimeEnabled && (
-            <Button
-              onClick={toggleRealtimeMode}
-              variant={realtimeMode ? 'success' : 'secondary'}
-              className="sm:ml-auto"
-              aria-pressed={realtimeMode}
-              title={realtimeMode ? 'Disable real-time updates' : 'Enable real-time updates'}
-            >
-              <LuClock size={14} aria-hidden="true" />
-              {realtimeMode ? 'Real-time ON' : 'Real-time'}
-            </Button>
-          )}
+          <Button
+            onClick={toggleRealtimeMode}
+            variant={realtimeMode ? 'success' : 'secondary'}
+            className="sm:ml-auto"
+            aria-pressed={realtimeMode}
+            title={realtimeMode ? 'Disable real-time updates' : 'Enable real-time updates'}
+          >
+            <LuClock size={14} aria-hidden="true" />
+            {realtimeMode ? 'Real-time ON' : 'Real-time'}
+          </Button>
         </div>
       </div>
     </div>
