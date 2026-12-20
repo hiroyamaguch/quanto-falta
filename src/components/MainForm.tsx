@@ -2,8 +2,7 @@
 
 import { yupResolver } from '@hookform/resolvers/yup'
 import { add, format } from 'date-fns'
-import type React from 'react'
-import { type ChangeEvent, useCallback, useEffect, useMemo, useState } from 'react'
+import { type ChangeEvent, type FC, useCallback, useEffect, useMemo, useState } from 'react'
 import { type SubmitHandler, useFieldArray, useForm } from 'react-hook-form'
 import {
   LuAlarmClockCheck,
@@ -15,31 +14,55 @@ import {
   LuTrash2,
   LuZap
 } from 'react-icons/lu'
-import { calcDiferenceInMinutes } from '@/utils/parseHours'
+import { calcMinutesLeft } from '@/utils/parseHours'
 import { type CalcInputsTypes, calcValidator } from '@/validators/calculate'
+import { Button } from './Button'
 import { Input } from './Input'
 
 const VALUES_LS_KEY = 'form-values-v2'
 const VALUES_WDT_KEY = 'workday-time'
 const REALTIME_KEY = 'realtime-mode'
 
+const DEFAULT_WORK_DAY_TIME = 480
+
 const RADIUS = 52
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS
 
 const DEFAULT_PERIODS = [{ checkIn: '', checkOut: '' }]
 
+type Periods = CalcInputsTypes['periods']
+
+const readStoredWorkDayTime = (): number => {
+  const stored = Number(localStorage.getItem(VALUES_WDT_KEY))
+  return Number.isFinite(stored) && stored > 0 ? stored : DEFAULT_WORK_DAY_TIME
+}
+
+const readStoredPeriods = (): Periods | null => {
+  const stored = localStorage.getItem(VALUES_LS_KEY)
+  if (!stored) return null
+
+  try {
+    const parsed = JSON.parse(stored) as Partial<CalcInputsTypes>
+    if (Array.isArray(parsed.periods) && parsed.periods.length > 0) return parsed.periods
+  } catch {
+    // Corrupted value: fall through and drop it.
+  }
+
+  localStorage.removeItem(VALUES_LS_KEY)
+  return null
+}
+
 interface MainFormProps {
   realtimeEnabled: boolean
 }
 
-export const MainForm: React.FC<MainFormProps> = ({ realtimeEnabled }) => {
-  const [minutesLeft, setMinutesLeft] = useState<number>(480)
-  const [workDayTime, setWorkDayTime] = useState<number>(480)
+export const MainForm: FC<MainFormProps> = ({ realtimeEnabled }) => {
+  const [minutesLeft, setMinutesLeft] = useState<number>(DEFAULT_WORK_DAY_TIME)
+  const [workDayTime, setWorkDayTime] = useState<number>(DEFAULT_WORK_DAY_TIME)
   const [now, setNow] = useState<Date | null>(null)
   const [realtimeMode, setRealtimeMode] = useState<boolean>(false)
   const [lastCalculatedAt, setLastCalculatedAt] = useState<Date | null>(null)
-  const [submittedPeriods, setSubmittedPeriods] =
-    useState<CalcInputsTypes['periods']>(DEFAULT_PERIODS)
+  const [submittedPeriods, setSubmittedPeriods] = useState<Periods>(DEFAULT_PERIODS)
   const [notificationFired, setNotificationFired] = useState<boolean>(false)
   const [copied, setCopied] = useState<boolean>(false)
 
@@ -47,15 +70,15 @@ export const MainForm: React.FC<MainFormProps> = ({ realtimeEnabled }) => {
     handleSubmit,
     reset,
     setValue,
+    getValues,
     register,
     control,
-    watch,
     formState: { errors }
   } = useForm<CalcInputsTypes>({
     mode: 'all',
     resolver: yupResolver(calcValidator),
     defaultValues: {
-      'work-day-time': 480,
+      'work-day-time': DEFAULT_WORK_DAY_TIME,
       periods: DEFAULT_PERIODS
     }
   })
@@ -73,8 +96,21 @@ export const MainForm: React.FC<MainFormProps> = ({ realtimeEnabled }) => {
   const isOvertime = minutesLeft < 0
   const isDone = minutesLeft <= 0
 
+  // Takes the workday explicitly: on mount the `workDayTime` state is not updated yet.
+  const applyCalculation = useCallback((periods: Periods, wdt: number) => {
+    setMinutesLeft(calcMinutesLeft(periods, wdt))
+    setSubmittedPeriods(periods)
+    setLastCalculatedAt(new Date())
+    setNow(new Date())
+    setNotificationFired(false)
+  }, [])
+
   const handleReset = useCallback(() => {
     setMinutesLeft(workDayTime)
+    setSubmittedPeriods(DEFAULT_PERIODS)
+    setLastCalculatedAt(null)
+    setNotificationFired(false)
+    setNow(new Date())
     localStorage.removeItem(VALUES_LS_KEY)
     reset({
       'work-day-time': workDayTime,
@@ -100,32 +136,16 @@ export const MainForm: React.FC<MainFormProps> = ({ realtimeEnabled }) => {
     if (Notification.permission !== 'granted') return false
     new Notification('Work Timer', {
       body: 'Work goal reached! Good work!',
-      icon: '/favicon.ico'
+      icon: '/android-chrome-192x192.png'
     })
     return true
   }, [])
 
-  const computeMinutesLeft = useCallback((periods: CalcInputsTypes['periods'], wdt: number) => {
-    let totalHoursWorked = 0
-    for (const period of periods) {
-      totalHoursWorked += calcDiferenceInMinutes(period.checkIn, period.checkOut ?? '')
-    }
-    return wdt - totalHoursWorked
-  }, [])
-
   const onSubmit: SubmitHandler<CalcInputsTypes> = (data) => {
-    setMinutesLeft(computeMinutesLeft(data.periods, workDayTime))
-    setSubmittedPeriods(data.periods)
-    setLastCalculatedAt(new Date())
-    setNow(new Date())
-    setNotificationFired(false)
+    applyCalculation(data.periods, data['work-day-time'])
     localStorage.setItem(VALUES_LS_KEY, JSON.stringify(data))
-  }
-
-  const handleFormSubmit = handleSubmit((data) => {
-    onSubmit(data)
     requestNotificationPermission()
-  })
+  }
 
   const toggleRealtimeMode = useCallback(() => {
     setRealtimeMode((prev) => {
@@ -138,8 +158,7 @@ export const MainForm: React.FC<MainFormProps> = ({ realtimeEnabled }) => {
   // Copy the filled check-in/check-out times as tab-separated values so they
   // paste into adjacent Excel columns on a single row (e.g. "09:00\t12:00\t13:00\t18:00").
   const handleCopyForExcel = useCallback(async () => {
-    const periods = watch('periods') ?? []
-    const times = periods
+    const times = (getValues('periods') ?? [])
       .flatMap((period) => [period.checkIn, period.checkOut])
       .filter((time): time is string => Boolean(time))
 
@@ -152,27 +171,25 @@ export const MainForm: React.FC<MainFormProps> = ({ realtimeEnabled }) => {
     } catch {
       // Clipboard API unavailable (e.g. non-secure context) — silently ignore.
     }
-  }, [watch])
+  }, [getValues])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: "This effect runs only once on mount."
+  // Restore the saved workday and periods on mount.
   useEffect(() => {
-    const workDayTimeOnLS = Number(localStorage?.getItem(VALUES_WDT_KEY) ?? 480)
-    setMinutesLeft(workDayTimeOnLS)
-    setWorkDayTime(workDayTimeOnLS)
+    const storedWorkDayTime = readStoredWorkDayTime()
+    setWorkDayTime(storedWorkDayTime)
+    setValue('work-day-time', storedWorkDayTime)
 
-    const realtimeOnLS = realtimeEnabled && localStorage?.getItem(REALTIME_KEY) === 'true'
-    setRealtimeMode(realtimeOnLS)
+    setRealtimeMode(realtimeEnabled && localStorage.getItem(REALTIME_KEY) === 'true')
 
-    const data = localStorage.getItem(VALUES_LS_KEY)
-    if (data) {
-      const dataParsed = JSON.parse(data) as CalcInputsTypes
-      setValue('work-day-time', dataParsed['work-day-time'])
-      setValue('periods', dataParsed.periods)
-      onSubmit(dataParsed)
+    const storedPeriods = readStoredPeriods()
+    if (storedPeriods) {
+      setValue('periods', storedPeriods)
+      applyCalculation(storedPeriods, storedWorkDayTime)
     } else {
+      setMinutesLeft(storedWorkDayTime)
       setNow(new Date())
     }
-  }, [setValue])
+  }, [setValue, applyCalculation, realtimeEnabled])
 
   // Fire browser notification when work goal is reached
   useEffect(() => {
@@ -189,7 +206,7 @@ export const MainForm: React.FC<MainFormProps> = ({ realtimeEnabled }) => {
     if (!realtimeEnabled || !realtimeMode || !lastCalculatedAt) return
 
     const updateMinutes = () => {
-      setMinutesLeft(computeMinutesLeft(submittedPeriods, workDayTime))
+      setMinutesLeft(calcMinutesLeft(submittedPeriods, workDayTime))
       setNow(new Date())
     }
 
@@ -197,14 +214,7 @@ export const MainForm: React.FC<MainFormProps> = ({ realtimeEnabled }) => {
     const interval = setInterval(updateMinutes, 60000)
 
     return () => clearInterval(interval)
-  }, [
-    realtimeMode,
-    lastCalculatedAt,
-    submittedPeriods,
-    workDayTime,
-    realtimeEnabled,
-    computeMinutesLeft
-  ])
+  }, [realtimeMode, lastCalculatedAt, submittedPeriods, workDayTime, realtimeEnabled])
 
   const strokeDashoffset = CIRCUMFERENCE - (percentage / 100) * CIRCUMFERENCE
   const ringColor = isDone ? 'var(--color-success)' : 'var(--color-brand)'
@@ -228,11 +238,7 @@ export const MainForm: React.FC<MainFormProps> = ({ realtimeEnabled }) => {
               : 'Work done. Good work!'
             : `${percentage}% done. ${minutesLeft} minutes left of ${workDayTime} minute goal.${estimatedEnd ? ` Estimated end: ${estimatedEnd}.` : ''}`
         }
-        className="w-full rounded-xl p-6 flex flex-col sm:flex-row items-center gap-6"
-        style={{
-          backgroundColor: 'var(--color-surface)',
-          border: '1px solid var(--color-border)'
-        }}
+        className="w-full rounded-xl p-6 flex flex-col sm:flex-row items-center gap-6 bg-surface border border-border"
       >
         {/* Circular progress */}
         <div className="relative shrink-0 flex items-center justify-center" aria-hidden="true">
@@ -261,8 +267,7 @@ export const MainForm: React.FC<MainFormProps> = ({ realtimeEnabled }) => {
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center">
             <span
-              className="text-3xl font-bold tabular-nums leading-none"
-              style={{ color: isDone ? 'var(--color-success)' : 'var(--color-foreground)' }}
+              className={`text-3xl font-bold tabular-nums leading-none ${isDone ? 'text-success' : 'text-foreground'}`}
             >
               {percentage}%
             </span>
@@ -273,80 +278,42 @@ export const MainForm: React.FC<MainFormProps> = ({ realtimeEnabled }) => {
         <div className="flex-1 flex flex-col gap-4 w-full">
           {isDone ? (
             <div className="flex flex-col gap-1">
-              <span
-                className="text-xs font-semibold uppercase tracking-widest"
-                style={{ color: 'var(--color-success)' }}
-              >
+              <span className="text-xs font-semibold uppercase tracking-widest text-success">
                 Work Done
               </span>
-              <span className="text-4xl font-bold" style={{ color: 'var(--color-success)' }}>
-                Good work! 🎉
-              </span>
+              <span className="text-4xl font-bold text-success">Good work! 🎉</span>
               {isOvertime && (
-                <span className="text-sm" style={{ color: 'var(--color-muted)' }}>
-                  +{Math.abs(minutesLeft)} min of overtime
-                </span>
+                <span className="text-sm text-muted">+{Math.abs(minutesLeft)} min of overtime</span>
               )}
             </div>
           ) : (
             <div className="flex flex-col gap-1">
-              <span
-                className="text-xs font-semibold uppercase tracking-widest"
-                style={{ color: 'var(--color-muted)' }}
-              >
+              <span className="text-xs font-semibold uppercase tracking-widest text-muted">
                 Time Left
               </span>
-              <span
-                className="text-4xl font-bold tabular-nums"
-                style={{ color: 'var(--color-foreground)' }}
-              >
-                {minutesLeft}{' '}
-                <span className="text-xl font-medium" style={{ color: 'var(--color-muted)' }}>
-                  min
-                </span>
+              <span className="text-4xl font-bold tabular-nums text-foreground">
+                {minutesLeft} <span className="text-xl font-medium text-muted">min</span>
               </span>
-              <span className="text-sm" style={{ color: 'var(--color-muted)' }}>
-                of {workDayTime} min goal
-              </span>
+              <span className="text-sm text-muted">of {workDayTime} min goal</span>
             </div>
           )}
 
           {estimatedEnd && (
-            <div
-              className="flex items-center gap-2 rounded-lg px-3 py-2 w-fit"
-              style={{
-                backgroundColor: 'var(--color-brand-muted)',
-                border: '1px solid rgba(59,130,246,0.2)'
-              }}
-            >
-              <span
-                className="text-xs font-semibold uppercase tracking-widest"
-                style={{ color: 'var(--color-brand-text)' }}
-              >
+            <div className="flex items-center gap-2 rounded-lg px-3 py-2 w-fit bg-brand-muted border border-[rgba(59,130,246,0.2)]">
+              <span className="text-xs font-semibold uppercase tracking-widest text-brand-text">
                 Est. end
               </span>
-              <span
-                className="text-lg font-bold tabular-nums"
-                style={{ color: 'var(--color-brand-text)' }}
-              >
-                {estimatedEnd}
-              </span>
+              <span className="text-lg font-bold tabular-nums text-brand-text">{estimatedEnd}</span>
             </div>
           )}
         </div>
       </div>
 
       {/* Form card */}
-      <div
-        className="w-full rounded-xl p-6"
-        style={{
-          backgroundColor: 'var(--color-surface)',
-          border: '1px solid var(--color-border)'
-        }}
-      >
+      <div className="w-full rounded-xl p-6 bg-surface border border-border">
         <form
           id="calc-hours"
-          onSubmit={handleFormSubmit}
+          onSubmit={handleSubmit(onSubmit)}
           suppressHydrationWarning
           className="flex flex-col gap-5"
         >
@@ -389,34 +356,13 @@ export const MainForm: React.FC<MainFormProps> = ({ realtimeEnabled }) => {
 
                   {/* Remove button — only shown when there's more than one period */}
                   {fields.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        remove(index)
-                      }}
+                    <Button
+                      onClick={() => remove(index)}
                       aria-label={`Remove period ${index + 1}`}
-                      className="flex items-center justify-center h-10 w-10 shrink-0 rounded-lg transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 mb-0.5"
-                      style={{
-                        backgroundColor: 'var(--color-surface-raised)',
-                        color: 'var(--color-muted)',
-                        border: '1px solid var(--color-border)',
-                        // @ts-expect-error CSS custom property
-                        '--tw-ring-color': 'var(--color-warning)',
-                        '--tw-ring-offset-color': 'var(--color-background)'
-                      }}
-                      onMouseEnter={(e) => {
-                        const btn = e.currentTarget as HTMLButtonElement
-                        btn.style.color = 'var(--color-warning)'
-                        btn.style.borderColor = 'var(--color-warning)'
-                      }}
-                      onMouseLeave={(e) => {
-                        const btn = e.currentTarget as HTMLButtonElement
-                        btn.style.color = 'var(--color-muted)'
-                        btn.style.borderColor = 'var(--color-border)'
-                      }}
+                      className="h-10 w-10 shrink-0 px-0 py-0 mb-0.5 hover:text-warning hover:border-warning focus-visible:ring-warning"
                     >
                       <LuTrash2 size={14} aria-hidden="true" />
-                    </button>
+                    </Button>
                   )}
                 </div>
               )
@@ -424,116 +370,31 @@ export const MainForm: React.FC<MainFormProps> = ({ realtimeEnabled }) => {
           </div>
 
           {/* Add period button */}
-          <button
-            type="button"
-            onClick={() => {
-              append({ checkIn: '', checkOut: '' })
-            }}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all w-fit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
-            style={{
-              backgroundColor: 'var(--color-surface-raised)',
-              color: 'var(--color-muted)',
-              border: '1px solid var(--color-border)',
-              // @ts-expect-error CSS custom property
-              '--tw-ring-color': 'var(--color-brand)',
-              '--tw-ring-offset-color': 'var(--color-background)'
-            }}
-            onMouseEnter={(e) => {
-              const btn = e.currentTarget as HTMLButtonElement
-              btn.style.color = 'var(--color-brand-text)'
-              btn.style.borderColor = 'var(--color-brand)'
-            }}
-            onMouseLeave={(e) => {
-              const btn = e.currentTarget as HTMLButtonElement
-              btn.style.color = 'var(--color-muted)'
-              btn.style.borderColor = 'var(--color-border)'
-            }}
+          <Button
+            onClick={() => append({ checkIn: '', checkOut: '' })}
+            className="px-4 w-fit hover:text-brand-text hover:border-brand focus-visible:ring-brand"
           >
             <LuPlus size={14} aria-hidden="true" />
             Add period
-          </button>
+          </Button>
         </form>
 
         {/* Actions */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 mt-5">
-          <button
-            type="submit"
-            form="calc-hours"
-            className="flex items-center justify-center gap-2 px-5 py-2 rounded-lg text-sm font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
-            style={{
-              backgroundColor: 'var(--color-brand)',
-              color: 'var(--color-brand-foreground)',
-              // @ts-expect-error CSS custom property
-              '--tw-ring-color': 'var(--color-brand)',
-              '--tw-ring-offset-color': 'var(--color-background)'
-            }}
-            onMouseEnter={(e) =>
-              ((e.currentTarget as HTMLButtonElement).style.backgroundColor =
-                'var(--color-brand-hover)')
-            }
-            onMouseLeave={(e) =>
-              ((e.currentTarget as HTMLButtonElement).style.backgroundColor = 'var(--color-brand)')
-            }
-            suppressHydrationWarning
-          >
+          <Button type="submit" form="calc-hours" variant="primary" suppressHydrationWarning>
             <LuZap size={14} aria-hidden="true" />
             Calculate
-          </button>
+          </Button>
 
-          <button
-            type="reset"
-            onClick={handleReset}
-            className="flex items-center justify-center gap-2 px-5 py-2 rounded-lg text-sm font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
-            style={{
-              backgroundColor: 'var(--color-surface-raised)',
-              color: 'var(--color-muted)',
-              border: '1px solid var(--color-border)',
-              // @ts-expect-error CSS custom property
-              '--tw-ring-color': 'var(--color-muted)',
-              '--tw-ring-offset-color': 'var(--color-background)'
-            }}
-            onMouseEnter={(e) => {
-              const btn = e.currentTarget as HTMLButtonElement
-              btn.style.color = 'var(--color-foreground)'
-              btn.style.borderColor = 'var(--color-muted)'
-            }}
-            onMouseLeave={(e) => {
-              const btn = e.currentTarget as HTMLButtonElement
-              btn.style.color = 'var(--color-muted)'
-              btn.style.borderColor = 'var(--color-border)'
-            }}
-          >
+          <Button onClick={handleReset}>
             <LuRotateCcw size={14} aria-hidden="true" />
             Reset
-          </button>
+          </Button>
 
-          <button
-            type="button"
+          <Button
             onClick={handleCopyForExcel}
+            variant={copied ? 'success' : 'secondary'}
             title="Copy the filled times (tab-separated) to paste into Excel columns"
-            className="flex items-center justify-center gap-2 px-5 py-2 rounded-lg text-sm font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2"
-            style={{
-              backgroundColor: copied
-                ? 'var(--color-success-muted)'
-                : 'var(--color-surface-raised)',
-              color: copied ? 'var(--color-success)' : 'var(--color-muted)',
-              border: `1px solid ${copied ? 'var(--color-success)' : 'var(--color-border)'}`,
-              // @ts-expect-error CSS custom property
-              '--tw-ring-color': copied ? 'var(--color-success)' : 'var(--color-muted)',
-              '--tw-ring-offset-color': 'var(--color-background)'
-            }}
-            onMouseEnter={(e) => {
-              if (copied) return
-              const btn = e.currentTarget as HTMLButtonElement
-              btn.style.color = 'var(--color-foreground)'
-              btn.style.borderColor = 'var(--color-muted)'
-            }}
-            onMouseLeave={(e) => {
-              if (copied) return
-              const btn = e.currentTarget as HTMLButtonElement
-              btn.style.color = 'var(--color-muted)'
-              btn.style.borderColor = 'var(--color-border)'
-            }}
           >
             {copied ? (
               <LuCheck size={14} aria-hidden="true" />
@@ -541,29 +402,19 @@ export const MainForm: React.FC<MainFormProps> = ({ realtimeEnabled }) => {
               <LuClipboardCopy size={14} aria-hidden="true" />
             )}
             {copied ? 'Copied!' : 'Copy for Excel'}
-          </button>
+          </Button>
 
           {realtimeEnabled && (
-            <button
-              type="button"
+            <Button
               onClick={toggleRealtimeMode}
-              className="flex items-center justify-center gap-2 px-5 py-2 rounded-lg text-sm font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 sm:ml-auto"
-              style={{
-                backgroundColor: realtimeMode
-                  ? 'var(--color-success-muted)'
-                  : 'var(--color-surface-raised)',
-                color: realtimeMode ? 'var(--color-success)' : 'var(--color-muted)',
-                border: `1px solid ${realtimeMode ? 'var(--color-success)' : 'var(--color-border)'}`,
-                // @ts-expect-error CSS custom property
-                '--tw-ring-color': realtimeMode ? 'var(--color-success)' : 'var(--color-muted)',
-                '--tw-ring-offset-color': 'var(--color-background)'
-              }}
+              variant={realtimeMode ? 'success' : 'secondary'}
+              className="sm:ml-auto"
               aria-pressed={realtimeMode}
               title={realtimeMode ? 'Disable real-time updates' : 'Enable real-time updates'}
             >
               <LuClock size={14} aria-hidden="true" />
               {realtimeMode ? 'Real-time ON' : 'Real-time'}
-            </button>
+            </Button>
           )}
         </div>
       </div>
